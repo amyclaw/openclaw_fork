@@ -99,10 +99,12 @@ RUN for dir in /app/extensions /app/.agent /app/.agents; do \
         find "$dir" -type f -exec chmod 644 {} +; \
       fi; \
     done
-RUN pnpm build
+# OPENCLAW_BUILD_SKIP_CANVAS=1: skip canvas bundle and UI build (for gvisor-security / CI when a2ui deps fail)
+ARG OPENCLAW_BUILD_SKIP_CANVAS=""
+RUN if [ -n "$OPENCLAW_BUILD_SKIP_CANVAS" ]; then pnpm run build:no-canvas; else pnpm build; fi
 # Force pnpm for UI build (Bun may fail on ARM/Synology architectures)
 ENV OPENCLAW_PREFER_PNPM=1
-RUN pnpm ui:build
+RUN if [ -z "$OPENCLAW_BUILD_SKIP_CANVAS" ]; then pnpm ui:build; fi
 
 # Expose the CLI binary without requiring npm global writes as non-root.
 USER root

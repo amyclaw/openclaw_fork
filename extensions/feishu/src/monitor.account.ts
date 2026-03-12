@@ -254,8 +254,12 @@ function registerEventHandlers(
     await enqueue(chatId, task);
   };
   const resolveSenderDebounceId = (event: FeishuMessageEvent): string | undefined => {
-    const senderId =
-      event.sender.sender_id.open_id?.trim() || event.sender.sender_id.user_id?.trim();
+    // 兼容 v1 (event.sender) 与 v2 (event.event?.sender)；缺 sender 时不抛错，返回 undefined 由上层跳过或降级
+    const sender =
+      event.sender ??
+      (event as { event?: { sender?: { sender_id?: { open_id?: string; user_id?: string } } } })
+        .event?.sender;
+    const senderId = sender?.sender_id?.open_id?.trim() || sender?.sender_id?.user_id?.trim();
     return senderId || undefined;
   };
   const resolveDebounceText = (event: FeishuMessageEvent): string => {
@@ -379,6 +383,12 @@ function registerEventHandlers(
     "im.message.receive_v1": async (data) => {
       const processMessage = async () => {
         const event = data as unknown as FeishuMessageEvent;
+        // 兼容 v2：若 SDK 传入的 data 为 event.event，则 sender 可能在 data.event.sender，补全 event.sender 避免下游读 sender_id 抛错
+        if (!event.sender && (event as { event?: { sender?: unknown } }).event?.sender) {
+          (event as { sender?: unknown }).sender = (
+            event as { event: { sender: unknown } }
+          ).event.sender;
+        }
         await inboundDebouncer.enqueue(event);
       };
       if (fireAndForget) {

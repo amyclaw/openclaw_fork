@@ -44,6 +44,7 @@ import {
   truncateMiddle,
 } from "./bash-tools.shared.js";
 import { assertSandboxPath } from "./sandbox-paths.js";
+import { delegateElevatedExec } from "./tool-delegate-sandbox.js";
 
 export type { BashSandboxConfig } from "./bash-tools.shared.js";
 export type {
@@ -423,6 +424,19 @@ export function createExecTool(
         });
       }
 
+      if (host === "gateway") {
+        const elevatedDelegated = await delegateElevatedExec({
+          sessionKey: defaults?.sessionKey,
+          command: params.command,
+          workdir,
+          env,
+          timeoutSec: typeof params.timeout === "number" ? params.timeout : defaultTimeoutSec,
+          pty: params.pty === true && !sandbox,
+        });
+        if (elevatedDelegated != null) {
+          return elevatedDelegated as AgentToolResult<ExecToolDetails>;
+        }
+      }
       if (host === "gateway" && !bypassApprovals) {
         const gatewayResult = await processGatewayAllowlist({
           command: params.command,

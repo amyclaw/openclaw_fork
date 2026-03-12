@@ -37,6 +37,7 @@ import {
   buildDeviceAuthPayloadV3,
   normalizeDeviceMetadataForAuth,
 } from "../../device-auth.js";
+import { APPROVALS_SCOPE } from "../../method-scopes.js";
 import {
   isLocalishHost,
   isLoopbackAddress,
@@ -867,14 +868,34 @@ export function attachGatewayWsMessageHandler(params: {
             return true;
           };
 
-          const paired = await getPairedDevice(device.id);
-          const isPaired = paired?.publicKey === devicePublicKey;
+          // 沙箱池内：dangerouslyDisableDeviceAuth 且本地 node 连接（agent 连本机 3202 做 exec 审批）时免配对，避免 pairing required
+          const sandboxLocalNodeBypass =
+            configSnapshot.gateway?.controlUi?.dangerouslyDisableDeviceAuth === true &&
+            isLocalClient &&
+            role === "node";
+          const nowMs = Date.now();
+          let paired = sandboxLocalNodeBypass
+            ? ({
+                deviceId: device.id,
+                publicKey: devicePublicKey,
+                roles: ["node"],
+                scopes: [APPROVALS_SCOPE],
+                approvedScopes: [APPROVALS_SCOPE],
+                createdAtMs: nowMs,
+                approvedAtMs: nowMs,
+              } as Awaited<ReturnType<typeof getPairedDevice>>)
+            : await getPairedDevice(device.id);
+          let isPaired = paired?.publicKey === devicePublicKey;
           if (!isPaired) {
             const ok = await requirePairing("not-paired");
             if (!ok) {
               return;
             }
-          } else {
+            // 静默本地配对通过后重新拉取，以便后续用 paired 设置 roles/scopes
+            paired = await getPairedDevice(device.id);
+            isPaired = paired?.publicKey === devicePublicKey;
+          }
+          if (isPaired) {
             const claimedPlatform = connectParams.client.platform;
             const pairedPlatform = paired.platform;
             const claimedDeviceFamily = connectParams.client.deviceFamily;
@@ -952,7 +973,9 @@ export function attachGatewayWsMessageHandler(params: {
 
             // Metadata pinning is approval-bound. Reconnects can update access metadata,
             // but platform/device family must stay on the approved pairing record.
-            await updatePairedDeviceMetadata(device.id, clientAccessMetadata);
+            if (!sandboxLocalNodeBypass) {
+              await updatePairedDeviceMetadata(device.id, clientAccessMetadata);
+            }
           }
         }
 
